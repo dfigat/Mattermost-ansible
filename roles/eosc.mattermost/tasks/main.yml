@@ -1,0 +1,100 @@
+---
+# tasks file for ach.mattermost
+- name: Install dependencies
+  ansible.builtin.dnf:
+    name:
+      - openssh
+      - openssh-server
+      - openssh-clients
+      - msmtp
+      - sshpass
+      - git
+    state: latest
+
+- name: Create instance dir
+  ansible.builtin.file:
+    path: "{{ instance_dir }}"
+    state: directory
+    modification_time: preserve
+    access_time: preserve
+    mode: u=rwx,g=,o=
+
+- name: Git checkout
+  ansible.builtin.git:
+    repo: 'https://github.com/mattermost/docker'
+    dest: "{{ instance_dir }}"
+
+- name: Ensure backup cron is present
+  ansible.builtin.cron:
+    name: "backup mattermost"
+    minute: "0"
+    hour: "2"
+    job: "{{ instance_dir }}/backup-mattermost.sh > {{ work_dir }}/backup.log 2>&1"
+
+- name: Ensure backup cleaning cron is present
+  ansible.builtin.cron:
+    name: "clean backup"
+    minute: "30"
+    hour: "20"
+    weekday: "0"
+    job: "find {{ work_dir }}/backup -type f -daystart -mtime +30 -delete"
+
+- name: Configure Docker daemon
+  ansible.builtin.template:
+    src: templates/.env.j2
+    dest: "{{ instance_dir }}/.env"
+    mode: 600
+
+- name: Configure backup script
+  ansible.builtin.template:
+    src: templates/backup-mattermost.sh.j2
+    dest: "{{ instance_dir }}/backup-mattermost.sh"
+    mode: 600
+
+- name: Ensure backup cleaning cron is present
+  ansible.builtin.cron:
+    name: "clean backup"
+    minute: "30"
+    hour: "20"
+    weekday: "0"
+    job: "find {{ work_dir }}/backup -type f -daystart -mtime +30 -delete"
+
+- name: Ensure backup directory exists
+  ansible.builtin.file:
+    path: "{{ backup_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Prepare Mattermost directories
+  ansible.builtin.file:
+    path: "{{ instance_dir }}/volumes/app/mattermost/{{ item }}"
+    owner: 2000
+    group: 2000
+    recurse: true
+    state: directory
+  with_items: ["config", "data" ,"logs", "plugins" ,"client/plugins", "bleve-indexes"]
+
+- name: Get Let's Encrypt cert
+  ansible.builtin.shell: >
+    docker run --rm \
+    -v "/etc/letsencrypt/:/etc/letsencrypt/" \
+    -v "/var/log/letsencrypt/:/var/log/letsencrypt/" \
+    -p 80:80 \
+    certbot/certbot certonly --standalone --email {{ admin_email }} --agree-tos --no-eff-email -d {{ domain }}
+  args:
+    creates: /etc/letsencrypt/live/{{ domain }}/fullchain.pem
+
+- name: Restore latest GW backup
+  ansible.builtin.import_tasks: restore-backup.yml
+  tags:
+    - restore-latest-backup
+    - never
+
+- name: Run Mattermost
+  community.docker.docker_compose_v2:
+    project_src: "{{ instance_dir }}"
+    files: ["docker-compose.yml", "docker-compose.nginx.yml"]
+    state: "{{ state }}"
+

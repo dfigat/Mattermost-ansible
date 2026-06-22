@@ -1,0 +1,18 @@
+#!/bin/bash
+{% import 'backup-common.sh.j2' as backup with context %}
+
+{{ backup.add_cron_example("mattermost") }}
+
+BACKUP_DIR="{{ backup_dir }}"
+MM_VOLUMES_DIR="{{ instance_dir }}/volumes"
+
+{{ backup.add_logs() }}
+
+{{ backup.make_timestamp("mattermost") }}
+
+# Gzip the archive and send it
+log "Creating backup tar"
+mkdir -p ${BACKUP_DIR}
+tar --create --verbose --file "${BACKUP_DIR}/${backup_name}.tar" "${MM_VOLUMES_DIR}"
+gzip "${BACKUP_DIR}/${backup_name}.tar"
+

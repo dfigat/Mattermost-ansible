@@ -1,0 +1,69 @@
+---
+
+- name: Find latest local backup file
+  ansible.builtin.shell: >
+    ls -1t {{ backup_dir }} | head -n 1
+  register: latest_file
+  changed_when: false
+
+- name: Set fact for the latest backup file
+  ansible.builtin.set_fact:
+    latest_tar_file: "{{ latest_file.stdout }}"
+
+- name: Ensure docker folder is present
+  ansible.builtin.file:
+    path: "{{ docker_configuration.data_root }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Ensure docker service is restarted
+  ansible.builtin.service:
+    name: docker
+    state: restarted
+
+- name: Set ownership and group of file to root
+  ansible.builtin.file:
+    path: "{{ backup_dir }}/{{ latest_tar_file | basename }}"
+    owner: root
+    group: root
+    state: file
+
+- name: Ensure Mattermost is stopped
+  community.docker.docker_compose_v2:
+    project_src: "{{ instance_dir }}"
+    files: ["docker-compose.yml", "docker-compose.nginx.yml"]
+    state: stopped
+
+- name: Ensure the backup extraction directory exists
+  ansible.builtin.file:
+    path: "{{ instance_dir }}/extract-backup"
+    state: directory
+    owner: "2000"
+    group: "2000"
+    mode: "0744"
+
+- name: Extract the backup to extraction directory
+  ansible.builtin.unarchive:
+    src: "{{ backup_dir }}/{{ latest_tar_file | basename }}"
+    dest: "{{ instance_dir }}/extract-backup"
+    remote_src: true
+    group: "2000"
+    owner: "2000"
+    mode: "0744"
+
+- name: Copy volume files from backup to instance directory
+  ansible.builtin.copy:
+    src: "{{ instance_dir }}/extract-backup/{{ instance_dir }}/volumes"
+    dest: "{{ instance_dir }}/"
+    remote_src: true
+    group: "2000"
+    owner: "2000"
+    mode: "0744"
+
+- name: Remove the extraction directory
+  ansible.builtin.file:
+    path: "{{ instance_dir }}/extract-backup"
+    state: absent
+

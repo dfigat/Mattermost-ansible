@@ -1,0 +1,3 @@
+- name: Reload auditd rules
+  ansible.builtin.command: auditctl -R /etc/audit/rules.d/root-monitor.rules
+  changed_when: false

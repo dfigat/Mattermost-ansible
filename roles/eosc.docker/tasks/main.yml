@@ -1,0 +1,33 @@
+---
+
+- name: Install dependencies
+  ansible.builtin.dnf:
+    name:
+      - python3
+      - python3-pip
+    state: present
+
+- name: Remove requests package installed by RPM
+  ansible.builtin.dnf:
+    name: python3-requests
+    state: absent
+
+- name: Update pip
+  ansible.builtin.pip:
+    name: pip
+    state: latest
+
+- name: Install python dependencies
+  ansible.builtin.pip:
+    name:
+      - docker
+
+- name: Configure Docker
+  ansible.builtin.include_role:
+    name: geerlingguy.docker
+
+- name: Configure Docker daemon
+  ansible.builtin.template:
+    src: templates/daemon.json.j2
+    dest: /etc/docker/daemon.json
+  notify: restart docker

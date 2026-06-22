@@ -1,0 +1,20 @@
+docker_edition: 'ce'
+docker_package: "docker-{{ docker_edition }}"
+docker_package_state: present
+docker_install_compose: true
+
+domain: "chat.eufus.cbpio.pl"
+admin_email: ach-cert@man.poznan.pl
+
+work_dir: /data
+instance_dir: "{{ work_dir }}/psnc-mattermost-instance"
+backup_dir: "{{ instance_dir }}/backup"
+
+disk_configuration:
+  - block_device: /dev/sdb
+    mountpoint: "{{ work_dir }}"
+
+docker_configuration:
+  data_root: "{{ work_dir }}/docker-data"
+
+state: present

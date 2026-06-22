@@ -1,0 +1,27 @@
+- name: Install dependencies
+  ansible.builtin.dnf:
+    name:
+      - audit
+      - sshpass
+      - rsync
+    state: present
+
+- name: Copy root monitoring rule
+  ansible.builtin.template:
+    src: templates/root-monitor.rules
+    dest: /etc/audit/rules.d/root-monitor.rules
+    mode: '0644'
+  notify: Reload auditd rules
+
+- name: Start and enable auditd service
+  ansible.builtin.service:
+    name: auditd
+    state: started
+    enabled: true
+
+- name: Ensure instance dir is present
+  ansible.builtin.file:
+    path: "{{ work_dir }}/audit"
+    state: directory
+    mode: '0755'
+

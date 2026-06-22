@@ -1,0 +1,68 @@
+- name: Ensure SSH key is added
+  hosts:
+    - mattermost
+  tasks:
+    - name: Ensure public SSH key is present in authorized_hosts
+      ansible.posix.authorized_key:
+        user: "{{ ansible_user }}"
+        key: "{{ lookup('file', './ssh-keys/key.pub') }}"
+        state: present
+
+- name: Change time and date
+  hosts:
+    - mattermost
+  tasks:
+    - name: Set timezone to Europe/Warsaw
+      community.general.timezone:
+        name: Europe/Warsaw
+
+- name: Apply package repository settings
+  hosts:
+    - mattermost
+  tasks:
+    - name: Enable EPEL
+      ansible.builtin.dnf:
+        name:
+          - epel-release
+        state: present
+    - name: Enable CRB (powertools) repository
+      ansible.builtin.command: dnf config-manager --set-enabled crb
+      changed_when: false
+
+- name: Apply common configuration
+  hosts:
+    - mattermost
+  vars_files: secrets.yml
+  pre_tasks:
+    - name: Install dependencies
+      ansible.builtin.dnf:
+        name:
+          - kernel-modules
+          - kernel-modules-extra
+        state: present
+      notify: Reboot host
+
+    - ansible.builtin.meta: flush_handlers
+
+    - name: Disable OpenStack cockpit service
+      ansible.builtin.systemd:
+        name: cockpit
+        enabled: false
+        state: stopped
+
+  handlers:
+    - name: Reboot host
+      ansible.builtin.reboot:
+        msg: "Rebooting after installing kernel modules"
+        reboot_timeout: 900
+  roles:
+    - eosc.disk-configuration
+    - role: eosc.auditd
+      tags: auditd
+    - eosc.docker
+
+- name: Configure Mattermost machine
+  hosts: mattermost
+  vars_files: secrets.yml
+  roles:
+    - eosc.mattermost

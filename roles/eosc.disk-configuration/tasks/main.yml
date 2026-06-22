@@ -1,0 +1,49 @@
+---
+
+- name: Install dependencies
+  ansible.builtin.dnf:
+    name:
+      - util-linux
+      - parted
+      - lsof
+    state: present
+
+- name: Create mountpoints
+  ansible.builtin.file:
+    path: "{{ item.mountpoint }}"
+    state: directory
+    modification_time: preserve
+    access_time: preserve
+  loop: "{{ disk_configuration }}"
+
+- name: Partition disks
+  community.general.parted:
+    device: "{{ item.block_device }}"
+    number: 1
+    label: gpt
+    state: present
+  loop: "{{ disk_configuration }}"
+  when: not ansible_facts.devices[item.block_device | basename].partitions
+
+- name: Create ext4 filesystems
+  community.general.filesystem:
+    fstype: ext4
+    dev: "{{ item.block_device }}1"
+    force: false
+  loop: "{{ disk_configuration }}"
+
+- name: Fetch the UUIDs
+  ansible.builtin.command: blkid -s UUID -o value {{ item.block_device }}1
+  changed_when: false
+  loop: "{{ disk_configuration }}"
+  register: uuid
+
+- name: Mount disks by UUID
+  ansible.posix.mount:
+    path: "{{ item.item.mountpoint }}"
+    src: "UUID={{ item.stdout }}"
+    fstype: ext4
+    opts: defaults
+    boot: true
+    state: mounted
+  loop: "{{ uuid.results }}"

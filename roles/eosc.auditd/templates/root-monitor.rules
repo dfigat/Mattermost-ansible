@@ -1,0 +1,8 @@
+# This rule specifies auditd to always log attempts to execute commands with effective user ID 0 (root).
+# -a always,exit: This sets the rule to always generate an audit record when the specified system call exits.
+# -F arch=b64: Specifies that the rule applies to 64-bit processes only.
+# -F euid=0: Filters events based on the effective user ID being 0 (root).
+# -S execve: Specifies the system call being monitored, which is execve (executing a new program).
+# -k root_execve: Associates a unique key ("root_execve") with this rule, which can be used to search for related events.
+
+-a always,exit -F arch=b64 -F euid=0 -S execve -k root_execve

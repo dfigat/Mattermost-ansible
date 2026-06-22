@@ -1,0 +1,331 @@
+{% macro add_cron_example(service_name) -%}
+
+# Example crontab
+# 30 20 * * 0 find /data/{{ service_name }}/backups -type f -daystart -mtime +30 -delete
+# 0 2 * * * /root/admin-scripts/backup-{{ service_name }}.sh > /root/backup.log 2>&1
+
+{%- endmacro %}
+{% macro set_remote_s3_backup() -%}
+
+#set s3 remote backup
+S3CMD_CODE=-999
+BACKUP_S3_REMOTE="{{ s3_backup_dir }}"
+
+{%- endmacro %}
+{% macro set_remote_gw_backup() -%}
+
+#set gw remote backup
+RSYNC_CODE=-999
+PASSWORD_FILE="{{ backup_password_file }}"
+BACKUP_GW_REMOTE="{{ hostvars['backup'].ansible_host }}:{{ remote_backup_dir }}"
+BACKUP_HOST=$(echo ${BACKUP_GW_REMOTE} | cut -d':' -f1)
+
+{%- endmacro %}
+{% macro add_mail_constants() -%}
+
+SENDER="admin@info.eufus.psnc.pl"
+RECIPIENTS="ach-certs@man.poznan.pl"
+
+ERROR_MSG="Yggdrasil summons you, my gallant hero!
+https://chat.pcss.pl/gitlab-awarie/channels/town-square"
+
+FORTUNE="Everything is fine!"
+
+{%- endmacro %}
+{% macro add_mail_1() -%}
+
+build_mail_msg() {
+    local backend="$1"
+    MAIL_MSG="To: ${RECIPIENTS}
+From: ${SENDER}
+Subject: MAIL_TITLE
+
+${backend} exit code: RETVAL
+
+MSG"
+}
+
+{%- endmacro %}
+{% macro add_mail_2() -%}
+
+build_mail_msg() {
+    local backend="$1"
+    MAIL_MSG="To: ${RECIPIENTS}
+From: ${SENDER}
+Subject: MAIL_TITLE
+
+SQL dump exit code: SQLRETVAL
+${backend} exit code: RETVAL
+
+MSG"
+}
+
+{%- endmacro %}
+{% macro add_logs() -%}
+
+function log {
+	local message=$1
+	echo "$(date +%T) INFO: ${message}"
+}
+
+function logwarn {
+	local message=$1
+	echo "$(date +%T) WARN: ${message}" >&2
+}
+
+function logerr {
+	local message=$1
+	echo "$(date +%T) ERROR: ${message}" >&2
+}
+
+{%- endmacro %}
+{% macro add_send_rsync() -%}
+
+function send_file_via_rsync {
+	local source_file=$1
+	local destination=$2
+	local retries=3
+	local rsync_options="-avzh --timeout 300 --no-perms --no-owner --no-group --partial --partial-dir=${source_file}.part"
+	local password
+	password=$(cat ${PASSWORD_FILE})
+
+	while [ $retries -gt 0 ]; do
+		rsync ${rsync_options} --rsh="/usr/bin/sshpass -p ${password} ssh -o StrictHostKeyChecking=no -l g2gitlab" "${source_file}" "${destination}"
+		RSYNC_CODE=$?
+
+		if [ $RSYNC_CODE -eq 0 ]; then
+			return 0
+		fi
+
+		if [ $retries -eq 1 ]; then
+			logerr "Rsync failed sending the file ${source_file} with code {$RSYNC_CODE}, aborting"
+			break
+		fi
+		(( retries-- ))
+		logwarn "Rsync failed sending file ${source_file} with code ${RSYNC_CODE}, retrying"
+	done
+
+	return 1
+}
+
+{%- endmacro %}
+{% macro add_send_s3cmd() -%}
+
+function send_file_via_s3cmd {
+	local source_file=$1
+	local destination=$2
+	local retries=3
+
+	while [ $retries -gt 0 ]; do
+		s3cmd put  --recursive "${source_file}" "${destination}"
+		S3CMD_CODE=$?
+
+		if [ $S3CMD_CODE -eq 0 ]; then
+			return 0
+		fi
+
+		if [ $retries -eq 1 ]; then
+			logerr "s3cmd failed sending the file ${source_file} with code {$S3CMD_CODE}, aborting"
+			break
+		fi
+		(( retries-- ))
+		logwarn "s3cmd failed sending file ${source_file} with code ${S3CMD_CODE}, retrying"
+	done
+
+	return 1
+}
+
+{%- endmacro %}
+{% macro make_timestamp(service_name) -%}
+
+backup_timestamp=$(date +%Y-%m-%dT%H_%M_%S)
+backup_name="{{ service_name }}_backup_${backup_timestamp}"
+
+{%- endmacro %}
+{% macro handle_sqldump_result(service_name) -%}
+
+MAIL_MSG="${MAIL_MSG/SQLRETVAL/$SQLDUMPCODE}"
+if [[ $SQLDUMPCODE -ne 0 ]]; then
+	logerr "SQL dump failed with non-zero code ${SQLDUMPCODE}"
+	MAIL_TITLE="ACH {{ service_name }} Monitoring - Backup failed"
+	MAIL_MSG="${MAIL_MSG/MSG/$ERROR_MSG}"
+	MAIL_MSG="${MAIL_MSG/MAIL_TITLE/$MAIL_TITLE}"
+fi
+{%- endmacro %}
+{% macro handle_s3_backup_result(service_name, status) -%}
+
+MAIL_MSG="${MAIL_MSG/RETVAL/$S3CMD_CODE}"
+ARCHIVE_POLICY="{{ status }}"
+if [[ $S3CMD_CODE -ne 0 ]]; then
+    logerr "s3cmd failed with non-zero code ${S3CMD_CODE}"
+    MAIL_TITLE="ACH {{ service_name }} Monitoring - Backup S3 failed"
+    MAIL_MSG="${MAIL_MSG/MSG/$ERROR_MSG}"
+    MAIL_MSG="${MAIL_MSG/MAIL_TITLE/$MAIL_TITLE}"
+  else
+    if [ "${ARCHIVE_POLICY}" = "REMOVE" ]; then
+      rm -f "${BACKUP_DIR}/${backup_name}.tar.gz"
+    fi
+fi
+
+{%- endmacro %}
+{% macro handle_gw_backup_result(service_name, status) -%}
+
+MAIL_MSG="${MAIL_MSG/RETVAL/$RSYNC_CODE}"
+ARCHIVE_POLICY="{{ status }}"
+if [[ $RSYNC_CODE -ne 0 ]]; then
+    logerr "Rsync failed with non-zero code ${RSYNC_CODE}"
+    MAIL_TITLE="ACH {{ service_name }} Monitoring - Backup GW failed"
+    MAIL_MSG="${MAIL_MSG/MSG/$ERROR_MSG}"
+    MAIL_MSG="${MAIL_MSG/MAIL_TITLE/$MAIL_TITLE}"
+else
+  if [ "${ARCHIVE_POLICY}" = "REMOVE" ]; then
+      rm -f "${BACKUP_DIR}/${backup_name}.tar.gz"
+  fi
+fi
+
+{%- endmacro %}
+{% macro send_s3_mail(service_name) -%}
+
+# Successful backup
+if [ -z "$MAIL_TITLE" ]; then
+	MAIL_TITLE="ACH {{ service_name }} Monitoring - Backup S3 successful"
+	MAIL_MSG="${MAIL_MSG/RETVAL/$S3CMD_CODE}"
+	MAIL_MSG="${MAIL_MSG/MSG/$FORTUNE}"
+	MAIL_MSG="${MAIL_MSG/MAIL_TITLE/$MAIL_TITLE}"
+fi
+
+log "Sending email notification"
+echo "${MAIL_MSG}" | msmtp ${RECIPIENTS}
+
+{%- endmacro %}
+{% macro prepare_known_hosts() -%}
+
+log "Cleanup & prepare .known-hosts file"
+ssh-keygen -R ${BACKUP_HOST}
+ssh-keyscan ${BACKUP_HOST} >> ~/.ssh/known_hosts
+
+{%- endmacro %}
+{% macro send_gw_mail(service_name) -%}
+
+# Successful backup
+if [ -z "$MAIL_TITLE" ]; then
+	MAIL_TITLE="ACH {{ service_name }} Monitoring - Backup GW successful"
+	MAIL_MSG="${MAIL_MSG/RETVAL/$RSYNC_CODE}"
+	MAIL_MSG="${MAIL_MSG/MSG/$FORTUNE}"
+	MAIL_MSG="${MAIL_MSG/MAIL_TITLE/$MAIL_TITLE}"
+fi
+
+log "Sending email notification"
+echo "${MAIL_MSG}" | msmtp ${RECIPIENTS}
+
+{%- endmacro %}
+
+# GITLAB ONLY
+
+{% macro add_gitlab_mail() -%}
+
+build_mail_msg() {
+    MAIL_MSG="To: ${RECIPIENTS}
+From: ${SENDER}
+Subject: MAIL_TITLE
+
+Backup exit code: BACKRETVAL
+Secrets backup exit code: SECRETSRETVAL
+Rsync exit code: RETVAL
+
+MSG"
+}
+
+{%- endmacro %}
+{% macro handle_gitlab_backup_code() -%}
+
+MAIL_MSG="${MAIL_MSG/BACKRETVAL/$BACKUP_CODE}"
+if [ $BACKUP_CODE -ne 0 ]; then
+	logerr "Backup finished with code ${BACKUP_CODE}"
+	MAIL_TITLE="ACH GitLab Monitoring - Backup failed"
+	MAIL_MSG="${MAIL_MSG/MSG/$ERROR_MSG}"
+	MAIL_MSG="${MAIL_MSG/MAIL_TITLE/$MAIL_TITLE}"
+fi
+log "GitLab backup finished"
+
+{%- endmacro %}
+{% macro handle_gitlab_secrets_code() -%}
+
+MAIL_MSG="${MAIL_MSG/SECRETSRETVAL/$SECRETS_CODE}"
+if [ $SECRETS_CODE -ne 0 ]; then
+	logerr "Secret backup finished with code ${SECRETS_CODE}"
+	MAIL_TITLE="ACH GitLab Monitoring - Backup failed"
+	MAIL_MSG="${MAIL_MSG/MSG/$ERROR_MSG}"
+	MAIL_MSG="${MAIL_MSG/MAIL_TITLE/$MAIL_TITLE}"
+fi
+log "GitLab secrets backup finished"
+
+{%- endmacro %}
+{% macro handle_gitlab_s3cmd() -%}
+
+MAIL_MSG_S3="$MAIL_MSG"
+# This breaks when filenames contains whitelines
+for new_file in $(find ${GIT_BACKUP_DIR} -daystart -ctime 0 -type f); do
+	log "Start sending file ${new_file} to ${BACKUP_S3_REMOTE}"
+    send_file_via_s3cmd "${new_file}" "${BACKUP_S3_REMOTE}"
+	if [ $S3CMD_CODE -ne 0 ]; then
+		logerr "Sending file ${new_file} to ${BACKUP_S3_REMOTE} failed"
+		MAIL_TITLE="ACH GitLab Monitoring - Backup failed"
+		MAIL_MSG_S3="${MAIL_MSG_S3/RETVAL/$S3CMD_CODE}"
+		MAIL_MSG_S3="${MAIL_MSG_S3/MSG/$ERROR_MSG}"
+		MAIL_MSG_S3="${MAIL_MSG_S3/MAIL_TITLE/$MAIL_TITLE}"
+		break
+	fi
+	log "Finished sending file ${new_file} to ${BACKUP_S3_REMOTE}"
+done
+log "Rsync to gateway finished"
+
+{%- endmacro %}
+{% macro handle_gitlab_rsync() -%}
+
+MAIL_MSG_GW="$MAIL_MSG"
+# This breaks when filenames contains whitelines
+for new_file in $(find ${GIT_BACKUP_DIR} -daystart -ctime 0 -type f); do
+	log "Start sending file ${new_file} to ${BACKUP_GW_REMOTE}"
+    send_file_via_rsync "${new_file}" "${BACKUP_GW_REMOTE}"
+	if [ $RSYNC_CODE -ne 0 ]; then
+		logerr "Sending file ${new_file} to ${BACKUP_GW_REMOTE} failed"
+		MAIL_TITLE="ACH GitLab Monitoring - Backup failed"
+		MAIL_MSG_GW="${MAIL_MSG_GW/RETVAL/$RSYNC_CODE}"
+		MAIL_MSG_GW="${MAIL_MSG_GW/MSG/$ERROR_MSG}"
+		MAIL_MSG_GW="${MAIL_MSG_GW/MAIL_TITLE/$MAIL_TITLE}"
+		break
+	fi
+	log "Finished sending file ${new_file} to ${BACKUP_GW_REMOTE}"
+done
+log "Rsync to gateway finished"
+
+{%- endmacro %}
+{% macro send_gitlab_s3_mail(service_name) -%}
+
+# Successful backup
+if [ -z "$MAIL_TITLE" ]; then
+	MAIL_TITLE="ACH {{ service_name }} Monitoring - Backup S3 successful"
+	MAIL_MSG_S3="${MAIL_MSG_S3/RETVAL/$S3CMD_CODE}"
+	MAIL_MSG_S3="${MAIL_MSG_S3/MSG/$FORTUNE}"
+	MAIL_MSG_S3="${MAIL_MSG_S3/MAIL_TITLE/$MAIL_TITLE}"
+fi
+
+log "Sending email notification"
+echo "${MAIL_MSG_S3}" | msmtp ${RECIPIENTS}
+
+{%- endmacro %}
+{% macro send_gitlab_gw_mail(service_name) -%}
+
+# Successful backup
+if [ -z "$MAIL_TITLE" ]; then
+	MAIL_TITLE="ACH {{ service_name }} Monitoring - Backup GW successful"
+	MAIL_MSG_GW="${MAIL_MSG_GW/RETVAL/$RSYNC_CODE}"
+	MAIL_MSG_GW="${MAIL_MSG_GW/MSG/$FORTUNE}"
+	MAIL_MSG_GW="${MAIL_MSG_GW/MAIL_TITLE/$MAIL_TITLE}"
+fi
+
+log "Sending email notification"
+echo "${MAIL_MSG_GW}" | msmtp ${RECIPIENTS}
+
+{%- endmacro %}
