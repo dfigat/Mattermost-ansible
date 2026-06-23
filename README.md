@@ -90,4 +90,5 @@ TASK [geerlingguy.docker : Install Docker packages (with downgrade option).]
 
 ```
 TASK [eosc.disk-configuration : Create ext4 filesystems]
+TASK [eosc.disk-configuration : Create the ext4 filesystem with our label]
 ```

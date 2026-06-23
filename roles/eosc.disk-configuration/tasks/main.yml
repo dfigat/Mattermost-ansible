@@ -6,44 +6,122 @@
       - util-linux
       - parted
       - lsof
+      - e2fsprogs
     state: present
 
-- name: Create mountpoints
+- name: Create the data mountpoint
   ansible.builtin.file:
-    path: "{{ item.mountpoint }}"
+    path: "{{ data_mountpoint }}"
     state: directory
     modification_time: preserve
     access_time: preserve
-  loop: "{{ disk_configuration }}"
 
-- name: Partition disks
+# --- Idempotencja: rozpoznaj nasz dysk z poprzedniego przebiegu po etykiecie FS ---
+
+- name: Look up an already-configured data partition by filesystem label
+  ansible.builtin.command: blkid -L "{{ data_fs_label }}"
+  changed_when: false
+  failed_when: false
+  register: existing_data
+
+- name: Remember the existing data partition
+  ansible.builtin.set_fact:
+    data_partition: "{{ existing_data.stdout | trim }}"
+  when: existing_data.rc == 0
+
+# --- Auto-wykrycie pustego dysku (tylko gdy nie mamy jeszcze skonfigurowanego) ---
+
+- name: Build the list of candidate (unpartitioned) disks
+  ansible.builtin.set_fact:
+    candidate_disks: >-
+      {{ ansible_facts.devices | dict2items
+         | selectattr('key', 'match', '^(sd|vd|xvd|nvme)')
+         | selectattr('value.removable', 'equalto', '0')
+         | rejectattr('value.partitions')
+         | map(attribute='key') | list }}
+  when: data_partition is not defined
+
+- name: Probe candidate disks for any existing filesystem/partition-table signature
+  ansible.builtin.command: blkid -p /dev/{{ item }}
+  changed_when: false
+  failed_when: false
+  loop: "{{ candidate_disks }}"
+  register: blkid_probe
+  when: data_partition is not defined
+
+- name: Keep only the disks with no signature at all (truly empty)
+  ansible.builtin.set_fact:
+    empty_disks: >-
+      {{ blkid_probe.results
+         | selectattr('rc', 'ne', 0)
+         | map(attribute='item') | list }}
+  when: data_partition is not defined
+
+# --- Asercje bezpieczeństwa: przerwij głośno zamiast formatować po omacku ---
+
+- name: Fail if no empty disk is available
+  ansible.builtin.assert:
+    that: empty_disks | length > 0
+    fail_msg: >-
+      Nie znaleziono pustego dysku do zamontowania na {{ data_mountpoint }}.
+      Podłącz surowy, niepartycjonowany dysk i uruchom playbook ponownie.
+  when: data_partition is not defined
+
+- name: Fail if the empty disk is ambiguous
+  ansible.builtin.assert:
+    that: empty_disks | length == 1
+    fail_msg: >-
+      Znaleziono wiele pustych dysków ({{ empty_disks | join(', ') }}).
+      Przerwano, aby nie sformatować niewłaściwego urządzenia — zostaw tylko
+      docelowy dysk danych podłączony lub wskaż go ręcznie.
+  when: data_partition is not defined
+
+- name: Select the target disk
+  ansible.builtin.set_fact:
+    target_disk: "/dev/{{ empty_disks[0] }}"
+  when: data_partition is not defined
+
+# --- Partycjonowanie + format (tylko dla świeżo wybranego dysku) ---
+
+- name: Partition the data disk (single GPT partition)
   community.general.parted:
-    device: "{{ item.block_device }}"
+    device: "{{ target_disk }}"
     number: 1
     label: gpt
     state: present
-  loop: "{{ disk_configuration }}"
-  when: not ansible_facts.devices[item.block_device | basename].partitions
+  when: data_partition is not defined
 
-- name: Create ext4 filesystems
+- name: Refresh device facts after partitioning
+  ansible.builtin.setup:
+    filter: ansible_devices
+  when: data_partition is not defined
+
+- name: Resolve the real partition name (handles sdb1 and nvme0n1p1)
+  ansible.builtin.set_fact:
+    data_partition: >-
+      /dev/{{ ansible_facts.devices[target_disk | basename].partitions
+              | dict2items | map(attribute='key') | sort | first }}
+  when: data_partition is not defined
+
+- name: Create the ext4 filesystem with our label
   community.general.filesystem:
     fstype: ext4
-    dev: "{{ item.block_device }}1"
+    dev: "{{ data_partition }}"
+    opts: "-L {{ data_fs_label }}"
     force: false
-  loop: "{{ disk_configuration }}"
 
-- name: Fetch the UUIDs
-  ansible.builtin.command: blkid -s UUID -o value {{ item.block_device }}1
+# --- Montowanie po UUID (idempotentne dla świeżego i istniejącego dysku) ---
+
+- name: Fetch the UUID of the data partition
+  ansible.builtin.command: blkid -s UUID -o value {{ data_partition }}
   changed_when: false
-  loop: "{{ disk_configuration }}"
-  register: uuid
+  register: data_uuid
 
-- name: Mount disks by UUID
+- name: Mount the data disk by UUID
   ansible.posix.mount:
-    path: "{{ item.item.mountpoint }}"
-    src: "UUID={{ item.stdout }}"
+    path: "{{ data_mountpoint }}"
+    src: "UUID={{ data_uuid.stdout }}"
     fstype: ext4
     opts: defaults
     boot: true
     state: mounted
-  loop: "{{ uuid.results }}"

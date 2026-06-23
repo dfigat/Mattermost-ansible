@@ -10,9 +10,10 @@ work_dir: /data
 instance_dir: "{{ work_dir }}/psnc-mattermost-instance"
 backup_dir: "{{ instance_dir }}/backup"
 
-disk_configuration:
-  - block_device: /dev/sdb
-    mountpoint: "{{ work_dir }}"
+# Dysk danych jest wykrywany automatycznie (jedyny pusty, niepartycjonowany dysk),
+# a nie wskazywany po niestabilnej nazwie /dev/sdX.
+data_mountpoint: "{{ work_dir }}"
+data_fs_label: mm-data        # etykieta ext4 (<=16 znaków), znacznik naszego dysku
 
 docker_configuration:
   data_root: "{{ work_dir }}/docker-data"

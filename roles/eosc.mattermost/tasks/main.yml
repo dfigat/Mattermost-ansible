@@ -92,7 +92,7 @@
     - restore-latest-backup
     - never
 
-- name: Run Mattermost
+- name: Run Mattermost if not running
   community.docker.docker_compose_v2:
     project_src: "{{ instance_dir }}"
     files: ["docker-compose.yml", "docker-compose.nginx.yml"]

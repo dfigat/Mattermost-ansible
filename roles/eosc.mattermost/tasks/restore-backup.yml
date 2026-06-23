@@ -53,6 +53,11 @@
     owner: "2000"
     mode: "0744"
 
+- name: Remove old volumes
+  ansible.builtin.file:
+    path: "{{ instance_dir }}/volumes"
+    state: absent
+
 - name: Copy volume files from backup to instance directory
   ansible.builtin.copy:
     src: "{{ instance_dir }}/extract-backup/{{ instance_dir }}/volumes"
@@ -66,4 +71,10 @@
   ansible.builtin.file:
     path: "{{ instance_dir }}/extract-backup"
     state: absent
+
+- name: Run Mattermost
+  community.docker.docker_compose_v2:
+    project_src: "{{ instance_dir }}"
+    files: ["docker-compose.yml", "docker-compose.nginx.yml"]
+    state: "{{ state }}"
 
