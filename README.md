@@ -5,7 +5,7 @@ Otwarte porty dla VM:
 ```
 22, 80, 443
 ```
-Do maszyny musi być podpięty dodatkowy 
+Do maszyny musi być podpięty dodatkowy NIESFORMATOWANY SUROWY wolumen 
 
 ```
 VOLUME (>50 GB)
@@ -63,7 +63,7 @@ Decryption successful
 Najlepiej podmień go na swój albo nowy klucz i zmień `secrets-pass`:
 
 ```
-ansible-vault encrypt ssh-keys/ke
+ansible-vault encrypt ssh-keys/key
 ```
 
 ### INSTALACJA `requirements.yml`:
@@ -89,6 +89,5 @@ TASK [geerlingguy.docker : Install Docker packages (with downgrade option).]
 #### A nawet długo na:
 
 ```
-TASK [eosc.disk-configuration : Create ext4 filesystems]
 TASK [eosc.disk-configuration : Create the ext4 filesystem with our label]
 ```
